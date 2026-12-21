@@ -81,13 +81,14 @@ $p=Join-Path $env:TEMP 'dsh-cpa-install.ps1'; Invoke-WebRequest -UseBasicParsing
 curl -fsSL https://raw.githubusercontent.com/wkscc310/dsh-client-ui-cpa-quota/main/install.sh -o /tmp/dsh-cpa-install.sh && sh /tmp/dsh-cpa-install.sh
 ```
 
-Restart the DSH Web host, then open:
+Restart the DSH Web host, then click the quota ring or open the settings manually:
 
 ```text
-Settings → Plugins → CliProxyAPI Quota
+Settings → CliProxyAPI Quota
+Older DSH versions: Settings → Plugins (or Built-in plugins) → CliProxyAPI Quota
 ```
 
-Expand the card, paste the management key for each instance, and reopen the model picker.
+Expand the card if needed, paste the management key for each instance, and reopen the model picker.
 
 > After updates, just run the same `dsh plugin add` (or the installer) again and restart the host.
 
@@ -177,7 +178,7 @@ Point the plugin's manual instance input at the mock to see a full five-account 
 ## FAQ
 
 - **No ring?** The selected model's DSH provider `baseURL` must point at CLIProxyAPI rather than an upstream official API, and the management API must be enabled. The ring is per model — switch models and it follows.
-- **Gray ring?** Paste the instance's management key under **Settings → Plugins → CliProxyAPI Quota**.
+- **Gray ring?** Click the ring and paste the instance's management key in **CliProxyAPI Quota**.
 - **Just added a CPA instance and nothing shows up?** Hit **Refresh now** in the card — it re-fingerprints every provider base immediately instead of waiting out the one-hour probe cache.
 - **Stale numbers?** Numbers refresh on the configured interval; a failed refresh keeps the last good snapshot and says so on the card.
 - **Where are my keys stored?** In this browser's `localStorage` only. Quota requests go straight from the browser to each instance; the DSH host never sees your keys.

@@ -21,6 +21,7 @@ function makeEl(tag) {
     get firstChild() { return this.children[0] ?? null; },
     get firstElementChild() { return this.children.find((c) => typeof c === "object") ?? null; },
     get parentNode() { return this.parent ?? null; },
+    contains(node) { return node === this || this.children.some((c) => c.contains?.(node)); },
     get nextElementSibling() { if (!this.parent) return null; const i = this.parent.children.indexOf(this); return i >= 0 && i + 1 < this.parent.children.length ? this.parent.children[i + 1] : null; },
     get previousElementChild() { if (!this.parent) return null; const i = this.parent.children.indexOf(this); const prev = this.parent.children[i - 1]; return prev && typeof prev === "object" ? prev : null; },
     appendChild(c) { this.children.push(c); c.parent = this; return c; },
@@ -96,6 +97,7 @@ const windowStub = {
   setTimeout: (...a) => realSetTimeout(...a),
   clearTimeout, setInterval: () => 1, clearInterval: () => {},
   requestAnimationFrame: (fn) => realSetTimeout(fn, 0),
+  cancelAnimationFrame: clearTimeout,
   windowListeners: new Map(),
   addEventListener(type, fn) { const list = this.windowListeners.get(type) ?? []; list.push(fn); this.windowListeners.set(type, list); },
   removeEventListener(type, fn) { this.windowListeners.set(type, (this.windowListeners.get(type) ?? []).filter((f) => f !== fn)); },
@@ -112,7 +114,7 @@ globalThis.MutationObserver = class {
   constructor(callback) { this.callback = callback; observers.push(this); }
   observe() {}
   disconnect() {}
-  trigger() { this.callback([]); }
+  trigger(records = []) { this.callback(records); }
 };
 
 // --- React stub with a real enough hook runtime to render the settings card ---
@@ -524,6 +526,7 @@ const mainFetch = async (url, init = {}) => {
 globalThis.fetch = mainFetch;
 
 const registeredSlots = [];
+const disposers = [];
 const yamlConfig = {
   instances: [
     { baseURL: "https://cpa-fixture.example.test/v1/", managementKey: "test-key" },
@@ -556,7 +559,7 @@ const ctx = {
     };
   },
   slots: { inject: (slot, cb) => { registeredSlots.push({ slot, cb }); cb(); }, register: (def, component) => { registeredSlots.push({ def, component }); } },
-  effect: (fn) => { fn(); },
+  effect: (fn) => { disposers.push(fn()); },
 };
 mod.apply(ctx, yamlConfig);
 process.on("unhandledRejection", (e) => { console.error("UNHANDLED:", e); });
@@ -610,6 +613,8 @@ const tab = registeredSlots.find((r) => r.def && r.def.name === "settings.plugin
 if (!tab || tab.def.id !== "cpa-quota") throw new Error("settings tab not registered with the cpa-quota id on the 0.2 slot");
 if (typeof tab.def.label !== "function" || !/CliProxyAPI/i.test(tab.def.label())) throw new Error("0.2 settings tab must carry a resolvable label");
 if (tab.component !== card.component) throw new Error("both slot generations must render the same card component");
+const quotaSection = registeredSlots.find((r) => r.def?.name === "settings.section");
+if (quotaSection?.def.id !== "cpa-quota" || quotaSection.def.label() !== tab.def.label()) throw new Error("missing standalone quota settings section");
 
 // --- DOM pass with three triggers ---
 function makeTrigger(labelText) {
@@ -661,6 +666,7 @@ const anotherYTrigger = makeTrigger("another-model-y");
 documentStub.querySelectorAll = () => [geminiTrigger.children[0], gptTrigger.children[0], claudeTrigger.children[0], deepseekTrigger.children[0], superXTrigger.children[0], anotherYTrigger.children[0]];
 apiCalls.length = 0;
 mod.apply(ctx, yamlConfig);
+const disposeRingInstance = disposers.at(-1);
 await new Promise((r) => setTimeout(r, 600));
 
 function ringOf(container) {
@@ -670,6 +676,7 @@ const geminiDot = ringOf(geminiTrigger);
 const gptDot = ringOf(gptTrigger);
 const claudeDot = ringOf(claudeTrigger);
 if (!geminiDot) throw new Error("dot missing on CPA-backed configured model");
+if (geminiDot.tagName !== "BUTTON" || geminiDot.getAttribute("type") !== "button" || !geminiDot.getAttribute("aria-label")) throw new Error("ring must be a named non-submit button");
 if (!gptDot) throw new Error("dot missing on GPT model");
 if (geminiDot.getAttribute("data-cpa-base") !== "cpa-fixture.example.test") throw new Error("gemini dot base wrong: " + geminiDot.getAttribute("data-cpa-base"));
 if (geminiDot.getAttribute("data-cpa-level") !== "ok") throw new Error("gemini dot level wrong: " + geminiDot.getAttribute("data-cpa-level"));
@@ -787,6 +794,52 @@ for (const acc of ["ag-acc", "claude-acc"]) {
 }
 opusDotB.dispatchEvent({ type: "mouseleave" });
 
+// A fresh keyless ring shouldn't re-fetch every other instance on hover.
+const callsBeforeHover = apiCalls.length;
+claudeDot.dispatchEvent({ type: "mouseenter" });
+if (apiCalls.length !== callsBeforeHover) throw new Error("keyless hover started an unnecessary refresh");
+// Start a config refresh and leave before it completes. Extend the usage
+// window so the 30h Gemini record puts the second account in a folded group.
+const fireWindow = (type, event) => { for (const fn of windowStub.windowListeners.get(type) ?? []) fn(event); };
+const beforeHoverConfig = windowStub.localStorage.getItem("dsh-cpa-quota:config");
+windowStub.localStorage.setItem("dsh-cpa-quota:config", JSON.stringify({ ...JSON.parse(beforeHoverConfig), usageWindowMinutes: 2880 }));
+fireWindow("dsh-cpa-quota:config-changed", {});
+claudeDot.dispatchEvent({ type: "mouseleave" });
+await new Promise((r) => setTimeout(r, 230));
+const visibleTip = () => body.children.find((c) => c.getAttribute("data-cpa-quota-tip") !== null);
+if (visibleTip()) throw new Error("quota refresh stranded the tooltip after mouseleave");
+geminiDot.dispatchEvent({ type: "mouseenter" });
+geminiDot.dispatchEvent({ type: "mouseleave" });
+const hoveredTip = visibleTip();
+hoveredTip.dispatchEvent({ type: "mouseenter" });
+await new Promise((r) => setTimeout(r, 230));
+if (visibleTip() !== hoveredTip) throw new Error("crossing into the tooltip must keep it open");
+const ringObserver = observers.at(-1);
+const savedRaf = windowStub.requestAnimationFrame;
+windowStub.requestAnimationFrame = () => { throw new Error("tooltip-only mutations scheduled a full DOM pass"); };
+ringObserver.trigger([{ target: hoveredTip.firstChild }]);
+windowStub.requestAnimationFrame = savedRaf;
+const othersToggle = hoveredTip.children.find((node) => node.className === "cpa-q-others-head");
+if (!othersToggle || treeText(hoveredTip).includes("ag-second")) throw new Error("folded accounts rendered before expansion");
+othersToggle.click();
+if (!treeText(hoveredTip).includes("ag-second")) throw new Error("expanding must render the other account");
+othersToggle.click();
+othersToggle.click();
+if (treeText(hoveredTip).split("ag-second").length !== 2) throw new Error("re-expansion duplicated account rows");
+if (beforeHoverConfig === null) windowStub.localStorage.removeItem("dsh-cpa-quota:config");
+else windowStub.localStorage.setItem("dsh-cpa-quota:config", beforeHoverConfig);
+fireWindow("pointerdown", { target: hoveredTip.firstChild });
+if (!visibleTip()) throw new Error("clicking inside the tooltip must keep it open");
+fireWindow("keydown", { key: "Escape" });
+if (visibleTip()) throw new Error("Escape must dismiss the tooltip");
+geminiDot.dispatchEvent({ type: "mouseenter" });
+fireWindow("pointerdown", { target: body });
+if (visibleTip()) throw new Error("an outside press must dismiss the tooltip");
+geminiDot.dispatchEvent({ type: "mouseenter" });
+fireWindow("blur", {});
+if (visibleTip()) throw new Error("window blur must dismiss the tooltip");
+geminiDot.dispatchEvent({ type: "mouseenter" });
+
 // A React screen switch remounts the trigger. The existing ring should be
 // reused by model identity instead of disappearing until a later refresh.
 const replacement = makeTrigger("gemini-3.7-flash-high");
@@ -796,6 +849,10 @@ await new Promise((r) => setTimeout(r, 30));
 const replacementDot = ringOf(replacement);
 if (!replacementDot) throw new Error("ring missing after trigger remount");
 if (replacementDot !== geminiDot) throw new Error("ring DOM was recreated instead of being reused during remount");
+if (visibleTip()) throw new Error("remounting the anchor must dismiss the old tooltip");
+for (const type of ["click", "mouseenter", "mouseleave"]) {
+  if (replacementDot.listeners.get(type)?.length !== 1) throw new Error(`duplicate ${type} handlers after remount`);
+}
 
 // Switching the same mounted button to a known non-CPA provider must remove
 // the old ring immediately instead of leaving an empty placeholder behind.
@@ -1102,7 +1159,11 @@ for (const shot of shots) {
   }
 }
 
-// --- ring click opens Settings → Plugins and expands the card ---
+// --- Ring navigation advances on host renders, not fixed-delay timers. ---
+const sectionTree = renderComponent(quotaSection.component);
+if (!findInTree(sectionTree, (n) => n.props?.className === "cpa-q-card-toggle" && n.props["aria-expanded"]).length) {
+  throw new Error("the standalone settings section must start expanded");
+}
 const clicked = [];
 function makeButtonFixture(label) {
   const b = makeEl("button");
@@ -1112,10 +1173,26 @@ function makeButtonFixture(label) {
 }
 const settingsFixture = makeButtonFixture("设置");
 const pluginsFixture = makeButtonFixture("插件");
+const toggleFixture = makeButtonFixture("展开");
+const hostRender = async () => {
+  ringObserver.trigger();
+  await new Promise((resolve) => windowStub.requestAnimationFrame(resolve));
+};
+const expectClicks = (...expected) => {
+  if (JSON.stringify(clicked) !== JSON.stringify(expected)) throw new Error(`expected ${expected}, got ${clicked}`);
+};
 documentStub.querySelectorAll = (selector) => (selector === "button" ? [settingsFixture, pluginsFixture] : []);
-geminiDot.dispatchEvent({ type: "click" });
-await new Promise((r) => setTimeout(r, 600));
-if (!clicked.includes("设置") || !clicked.includes("插件")) throw new Error("ring click must walk 设置 → 插件: " + JSON.stringify(clicked));
+geminiDot.dispatchEvent({ type: "mouseenter" });
+if (!visibleTip()) throw new Error("missing pre-click tooltip");
+geminiDot.click();
+if (visibleTip()) throw new Error("click must hide the tooltip synchronously");
+geminiDot.click();
+await hostRender();
+expectClicks("设置", "插件");
+documentStub.querySelector = (selector) => selector === ".cpa-q-card-toggle" ? toggleFixture : null;
+await hostRender();
+expectClicks("设置", "插件", "展开");
+documentStub.querySelector = () => null;
 
 // dsh 0.2.1+ nested walk: "更多" AccountMenu -> "设置" menuitem -> "内置插件"
 clicked.length = 0;
@@ -1123,16 +1200,56 @@ const moreFixture = makeButtonFixture("更多");
 const menuSettingsFixture = makeButtonFixture("设置");
 menuSettingsFixture.setAttribute("role", "menuitem");
 const builtinPluginsFixture = makeButtonFixture("内置插件");
+const tabFixture = makeButtonFixture("CliProxyAPI 额度");
 documentStub.querySelectorAll = (selector) => {
-  if (selector === "button") return [moreFixture, builtinPluginsFixture];
+  if (selector === "button") return [moreFixture, pluginsFixture, builtinPluginsFixture];
+  if (selector === '[role="tab"]') return [tabFixture];
   if (selector.includes("menuitem") || selector.includes("menu")) return [menuSettingsFixture];
   return [];
 };
-geminiDot.dispatchEvent({ type: "click" });
-await new Promise((r) => setTimeout(r, 600));
-if (!clicked.includes("更多") || !clicked.includes("设置") || !clicked.includes("内置插件")) {
-  throw new Error("ring click must walk 更多 → 设置 → 内置插件: " + JSON.stringify(clicked));
+geminiDot.click();
+await hostRender();
+await hostRender();
+await hostRender();
+documentStub.querySelector = (selector) => selector === ".cpa-q-card-toggle" ? toggleFixture : null;
+await hostRender();
+expectClicks("更多", "设置", "内置插件", "CliProxyAPI 额度", "展开");
+
+// Current DSH: a signed-in account button, a menu item with a shortcut,
+// then a dedicated section. Never click the unrelated sidebar Plugins link.
+clicked.length = 0;
+const accountFixture = makeButtonFixture("Account");
+const shortcutFixture = makeButtonFixture("Settings⌘,");
+const panelFixture = makeEl("div");
+panelFixture.querySelectorAll = (selector) => selector === "nav button" ? [pluginsFixture, tabFixture] : [];
+let mountedPanel = null;
+documentStub.querySelector = (selector) => {
+  if (selector.includes("data-signed-out")) return accountFixture;
+  if (selector.includes("data-shortcut-modal")) return mountedPanel;
+  return null;
+};
+documentStub.querySelectorAll = (selector) => {
+  if (selector === "button") return [pluginsFixture];
+  return selector.includes("menuitem") ? [shortcutFixture] : [];
+};
+geminiDot.click();
+await hostRender();
+await hostRender();
+expectClicks("Account", "Settings⌘,");
+mountedPanel = panelFixture;
+await hostRender();
+expectClicks("Account", "Settings⌘,", "CliProxyAPI 额度");
+mountedPanel = null;
+geminiDot.click();
+fireWindow("keydown", { key: "Escape" });
+await hostRender();
+expectClicks("Account", "Settings⌘,", "CliProxyAPI 额度", "Account");
+geminiDot.click();
+disposeRingInstance();
+for (const type of ["pointerdown", "keydown", "blur"]) {
+  if (windowStub.windowListeners.get(type)?.length) throw new Error(`leaked ${type} handler`);
 }
+documentStub.querySelector = () => null;
 
 // --- config import/export ---
 globalThis.Blob = class { constructor(parts) { this.content = parts.join(""); } };

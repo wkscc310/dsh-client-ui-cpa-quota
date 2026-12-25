@@ -81,13 +81,14 @@ $p=Join-Path $env:TEMP 'dsh-cpa-install.ps1'; Invoke-WebRequest -UseBasicParsing
 curl -fsSL https://raw.githubusercontent.com/wkscc310/dsh-client-ui-cpa-quota/main/install.sh -o /tmp/dsh-cpa-install.sh && sh /tmp/dsh-cpa-install.sh
 ```
 
-重启 DSH Web 宿主,打开:
+重启 DSH Web 宿主，点击额度圆环，或手动打开设置：
 
 ```text
-设置 → 插件 → CliProxyAPI 额度
+设置 → CliProxyAPI 额度
+旧版 DSH：设置 → 插件（或内置插件）→ CliProxyAPI 额度
 ```
 
-展开卡片,填入每个实例的 management key,然后重新打开模型选择器即可看到圆环。
+如果卡片已折叠，先展开卡片。填入每个实例的 management key，然后重新打开模型选择器即可看到圆环。
 
 > 更新插件后,重新运行同一条 `dsh plugin add`(或安装脚本)并重启宿主即可。
 
@@ -177,7 +178,7 @@ node tests/mock-cpa.mjs     # 可选：在 http://127.0.0.1:8317 起一个假 CP
 ## 常见问题
 
 - **没有圆环？** 当前模型的 DSH 提供方 `baseURL` 必须指向 CLIProxyAPI 而非上游官方 API，且管理 API 已启用。圆环跟模型走——切换模型即可。
-- **灰色圆环？** 在「设置 → 插件 → CliProxyAPI 额度」中填入该实例的 management key。
+- **灰色圆环？** 点击圆环，在「CliProxyAPI 额度」中填入该实例的 management key。
 - **刚加了 CPA 实例但没反应？** 点卡片里的「立即刷新」——它会立刻重新探测所有地址，不必等一小时的探测缓存。
 - **数字不新鲜？** 按设定间隔自动刷新；刷新失败会保留上次成功数据并在卡片上说明。
 - **密钥存在哪？** 只存当前浏览器的 `localStorage`。额度请求由浏览器直达各实例，DSH 宿主完全接触不到你的密钥。
